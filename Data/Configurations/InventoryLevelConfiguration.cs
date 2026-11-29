@@ -45,6 +45,7 @@ public class StockMovementConfiguration : IEntityTypeConfiguration<StockMovement
         builder.Property(m => m.UnitCost).HasPrecision(14, 2);
         builder.Property(m => m.Reason).HasMaxLength(500);
         builder.Property(m => m.Reference).HasMaxLength(100);
+        builder.Property(m => m.Notes).HasMaxLength(1000);
 
         builder.HasOne(m => m.Store).WithMany()
             .HasForeignKey(m => m.StoreId).OnDelete(DeleteBehavior.Restrict);
