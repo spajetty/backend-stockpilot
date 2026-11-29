@@ -53,5 +53,6 @@ public class StockMovement
     public DateTime? ApprovedAt { get; set; }
     public int? CreatedById { get; set; }
     public User? CreatedBy { get; set; }
+    public string? Notes { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 }
