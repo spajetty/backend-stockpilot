@@ -10,6 +10,8 @@ public class CategoryConfiguration : IEntityTypeConfiguration<Category>
     {
         builder.Property(c => c.Name).HasColumnType("citext").IsRequired();
         builder.HasIndex(c => c.Name).IsUnique();
+        builder.Property(c => c.SkuPrefix).HasMaxLength(3);
+        builder.HasIndex(c => c.SkuPrefix).IsUnique().HasFilter("\"SkuPrefix\" IS NOT NULL");
     }
 }
 
@@ -40,6 +42,7 @@ public class ProductConfiguration : IEntityTypeConfiguration<Product>
             t.HasCheckConstraint("CK_Products_CostPrice", "\"CostPrice\" >= 0");
             t.HasCheckConstraint("CK_Products_SellingPrice", "\"SellingPrice\" >= 0");
             t.HasCheckConstraint("CK_Products_ReorderLevel", "\"ReorderLevel\" >= 0");
+            t.HasCheckConstraint("CK_Products_PendingOpeningStock", "\"PendingOpeningStock\" >= 0");
         });
 
         builder.Property(p => p.Name).HasMaxLength(200).IsRequired();
@@ -61,5 +64,11 @@ public class ProductConfiguration : IEntityTypeConfiguration<Product>
             .HasForeignKey(p => p.CategoryId).OnDelete(DeleteBehavior.SetNull);
         builder.HasOne(p => p.Supplier).WithMany()
             .HasForeignKey(p => p.SupplierId).OnDelete(DeleteBehavior.SetNull);
+
+        builder.Property(p => p.Approval).HasConversion<string>().HasMaxLength(20);
+        builder.Property(p => p.RejectionReason).HasMaxLength(500);
+        builder.HasOne<Store>().WithMany()
+            .HasForeignKey(p => p.RequestedByStoreId).OnDelete(DeleteBehavior.SetNull);
+        builder.HasIndex(p => p.Approval).HasFilter("\"Approval\" = 'Pending'");
     }
 }
