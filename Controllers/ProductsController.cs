@@ -26,13 +26,12 @@ public class ProductsController(AppDbContext db, ICurrentStore currentStore) : C
 
     private static readonly Regex BarcodeFormat = new("^[0-9]{13}$", RegexOptions.Compiled);
 
+    // The shared placeholder image is never a duplicate; matching the URL start covers any wording of its query
     private const string PlaceholderImagePrefix =
         "https://readdy.ai/api/search-image?query=plain%20retail%20product%20placeholder";
 
     private static readonly Expression<Func<Product, bool>> IsApproved =
         p => p.Approval == ApprovalStatus.NotRequired || p.Approval == ApprovalStatus.Approved;
-
-    // ---------- request context ----------
 
     private string? Claim(string type) => User.FindFirst(type)?.Value;
     private bool IsOwner => User.IsInRole("Owner");
@@ -40,6 +39,7 @@ public class ProductsController(AppDbContext db, ICurrentStore currentStore) : C
     private string ActorName => Claim("name") ?? "Staff";
     private UserRole ActorRole => Enum.TryParse<UserRole>(Claim("role"), out var r) ? r : UserRole.Manager;
     private int? AuditStoreId => IsOwner ? (currentStore.StoreId is > 0 ? currentStore.StoreId : null) : OwnStoreId;
+
     private IQueryable<Product> VisibleProducts(bool track = false)
     {
         IQueryable<Product> q = track ? db.Products : db.Products.AsNoTracking();
@@ -50,8 +50,6 @@ public class ProductsController(AppDbContext db, ICurrentStore currentStore) : C
                          || p.Approval == ApprovalStatus.Approved
                          || p.RequestedByStoreId == sid);
     }
-
-    // ---------- list / detail / export ----------
 
     private sealed record ProductRow(
         int Id, string Name, string Sku, string? Barcode, int? CategoryId, string? CategoryName,
@@ -85,7 +83,6 @@ public class ProductsController(AppDbContext db, ICurrentStore currentStore) : C
         {
             case "":
             case "all":
-                // The owner reviews pending/rejected products from the approvals list, not the main table
                 if (IsOwner) q = q.Where(IsApproved);
                 break;
             case "active":
@@ -119,7 +116,6 @@ public class ProductsController(AppDbContext db, ICurrentStore currentStore) : C
         return (q, null);
     }
 
-    // Column-header sorting. Ties fall back to name, then id, so paging stays stable.
     private IOrderedQueryable<Product> Order(IQueryable<Product> q, string? sortBy, string? sortDir)
     {
         var asc = !string.Equals(sortDir, "desc", StringComparison.OrdinalIgnoreCase);
@@ -134,7 +130,6 @@ public class ProductsController(AppDbContext db, ICurrentStore currentStore) : C
             "price" => By(p => p.SellingPrice).ThenBy(p => p.Name).ThenBy(p => p.Id),
             "margin" => By(p => p.SellingPrice > 0 ? (p.SellingPrice - p.CostPrice) / p.SellingPrice : 0m)
                 .ThenBy(p => p.Name).ThenBy(p => p.Id),
-            // Same store scope as the Stock column: the query filter on InventoryLevels applies here too
             "stock" => By(p => db.InventoryLevels.Where(i => i.ProductId == p.Id).Sum(i => (int?)i.QuantityOnHand) ?? 0)
                 .ThenBy(p => p.Name).ThenBy(p => p.Id),
             _ => By(p => p.Name).ThenBy(p => p.Id),
@@ -223,7 +218,6 @@ public class ProductsController(AppDbContext db, ICurrentStore currentStore) : C
             .Select(m => new { m.Id, m.MovementType, m.Reference, m.Reason, m.QuantityChange, StoreCode = m.Store.Code, m.CreatedAt })
             .ToListAsync(ct);
 
-        // Sale totals and cashier names aren't for inventory clerks
         var sales = User.IsInRole("InventoryClerk")
             ? new List<ProductSaleDto>()
             : await db.SaleItems.AsNoTracking()
@@ -233,13 +227,33 @@ public class ProductsController(AppDbContext db, ICurrentStore currentStore) : C
                 .Select(si => new ProductSaleDto(si.Sale.Id, si.Sale.SaleNumber, si.Sale.CreatedAt, si.Sale.CashierName, si.Sale.Total))
                 .ToListAsync(ct);
 
+        // Owner sees every store here whatever the top bar picks; everyone else sees their own
+        var storeRows = IsOwner
+            ? await db.Stores.AsNoTracking().Where(st => st.IsActive).OrderBy(st => st.Name)
+                .Select(st => new { st.Id, st.Name, st.Code }).ToListAsync(ct)
+            : await db.Stores.AsNoTracking().Where(st => st.Id == OwnStoreId)
+                .Select(st => new { st.Id, st.Name, st.Code }).ToListAsync(ct);
+
+        IQueryable<InventoryLevel> levelSource = IsOwner ? db.InventoryLevels.IgnoreQueryFilters() : db.InventoryLevels;
+        var levelByStore = (await levelSource.AsNoTracking()
+                .Where(i => i.ProductId == id)
+                .Select(i => new { i.StoreId, i.QuantityOnHand })
+                .ToListAsync(ct))
+            .GroupBy(l => l.StoreId)
+            .ToDictionary(g => g.Key, g => g.Sum(x => x.QuantityOnHand));
+
+        var stockByStore = storeRows
+            .Select(r => new ProductStoreStockDto(r.Id, r.Name, r.Code, levelByStore.GetValueOrDefault(r.Id)))
+            .ToList();
+
         return new ProductDetailDto(
             item.Id, item.Name, item.Sku, item.Barcode, item.CategoryId, item.CategoryName, item.SupplierId, item.SupplierName,
             item.CostPrice, item.SellingPrice, item.Margin, item.Stock, item.ReorderLevel, item.ImageUrl, item.Status,
             item.AvailableInPos, item.RequestedByStoreName, item.PendingOpeningStock,
             extra.Description, item.Stock * item.CostPrice, extra.RejectionReason,
             moves.Select(m => new ProductMovementDto(m.Id, m.MovementType.ToString(), m.Reference, m.Reason, m.QuantityChange, m.StoreCode, m.CreatedAt)).ToList(),
-            sales);
+            sales,
+            stockByStore);
     }
 
     [HttpGet("{id:int}")]
@@ -250,7 +264,6 @@ public class ProductsController(AppDbContext db, ICurrentStore currentStore) : C
         return detail;
     }
 
-    // Same filters as the list, every matching row, as a CSV that opens cleanly in Excel
     [HttpGet("export")]
     public async Task<IActionResult> Export(
         [FromQuery] string? search = null,
@@ -292,8 +305,6 @@ public class ProductsController(AppDbContext db, ICurrentStore currentStore) : C
         return s.IndexOfAny([',', '"', '\n', '\r']) >= 0 ? "\"" + s.Replace("\"", "\"\"") + "\"" : s;
     }
 
-    // ---------- validation ----------
-
     private sealed record Fields(
         string Name, string Sku, string? Barcode, int? CategoryId, int? SupplierId,
         decimal Cost, decimal Price, int Reorder, string? ImageUrl, string? Description, bool AvailableInPos);
@@ -313,8 +324,6 @@ public class ProductsController(AppDbContext db, ICurrentStore currentStore) : C
             supplierId is > 0 ? supplierId : null, Round(cost), Round(price), reorder,
             Blank(imageUrl), Blank(description), availableInPos);
 
-    // currentBarcode is the saved value when editing. An old barcode that doesn't match the
-    // format is accepted as long as it isn't changed, so old products stay editable.
     private static string? Validate(Fields f, string? currentBarcode = null)
     {
         if (f.Name.Length == 0) return "Product name is required.";
@@ -343,9 +352,6 @@ public class ProductsController(AppDbContext db, ICurrentStore currentStore) : C
         return null;
     }
 
-    // Looks for another product with the same name, SKU, barcode or image. Returns a message per field.
-    // Pending and rejected products count too. When editing, a field the user didn't change is never
-    // reported, so old data can't block an unrelated edit.
     private async Task<Dictionary<string, string>> FindDuplicates(Fields f, int excludeId, CancellationToken ct)
     {
         var errors = new Dictionary<string, string>();
@@ -378,7 +384,6 @@ public class ProductsController(AppDbContext db, ICurrentStore currentStore) : C
             .Select(p => new { p.Name, p.Sku, p.Barcode, p.ImageUrl, p.Approval, p.RequestedByStoreId })
             .ToListAsync(ct);
 
-        // Products a manager can't see (another store's pending ones) are mentioned without details
         bool CanSee(ApprovalStatus approval, int? requestedBy) =>
             IsOwner
             || approval is (ApprovalStatus.NotRequired or ApprovalStatus.Approved)
@@ -410,7 +415,6 @@ public class ProductsController(AppDbContext db, ICurrentStore currentStore) : C
     private ConflictObjectResult DuplicateResponse(Dictionary<string, string> fields) =>
         Conflict(new { message = "This looks like a product that already exists. Check the highlighted fields.", fields });
 
-    // Lets the form warn while the user is still typing. Saving runs the same check again.
     [HttpGet("check-duplicates")]
     [Authorize(Roles = "Owner,Manager")]
     public async Task<ActionResult<DuplicateCheckDto>> CheckDuplicates(
@@ -428,8 +432,6 @@ public class ProductsController(AppDbContext db, ICurrentStore currentStore) : C
         ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation };
 
     private const string RaceMessage = "Another product was just saved with the same barcode. Check it and try again.";
-
-    // ---------- audit ----------
 
     private static string Truncate(string s, int max) => s.Length <= max ? s : s[..(max - 1)] + "…";
 
@@ -453,10 +455,6 @@ public class ProductsController(AppDbContext db, ICurrentStore currentStore) : C
 
     private sealed record Change(string Field, string? Before, string? After, bool HideValues = false);
 
-    // ---------- SKU generation ----------
-    // A product's SKU is PREFIX-0000, where the prefix belongs to its category and the number is the
-    // next free one for that prefix (BEV-0009 -> BEV-0010). Nobody types a SKU.
-
     private static readonly Dictionary<string, string> DefaultSkuPrefixes = new(StringComparer.OrdinalIgnoreCase)
     {
         ["Beverages"] = "BEV",
@@ -468,7 +466,6 @@ public class ProductsController(AppDbContext db, ICurrentStore currentStore) : C
         ["Personal Care"] = "PCR",
     };
 
-    // Preferred prefix first, then 3-letter fallbacks from the name, so a new category always gets a free one
     private static IEnumerable<string> PrefixCandidates(string categoryName)
     {
         if (DefaultSkuPrefixes.TryGetValue(categoryName.Trim(), out var mapped)) yield return mapped;
@@ -491,7 +488,6 @@ public class ProductsController(AppDbContext db, ICurrentStore currentStore) : C
                 yield return $"{letters[0]}{x}{y}";
     }
 
-    // A category keeps its prefix for good, even if it is renamed later
     private async Task<string> EnsureSkuPrefix(Category category, CancellationToken ct)
     {
         if (!string.IsNullOrEmpty(category.SkuPrefix)) return category.SkuPrefix;
@@ -512,8 +508,6 @@ public class ProductsController(AppDbContext db, ICurrentStore currentStore) : C
         throw new InvalidOperationException("No SKU prefix is left for this category.");
     }
 
-    // Looks at every product with this prefix, inactive and pending ones too, because their SKUs
-    // are still taken. Old SKUs that don't end in a number (ELE-ANK-PC10) are ignored.
     private async Task<string> NextSku(string prefix, CancellationToken ct)
     {
         var existing = await db.Products.AsNoTracking()
@@ -532,13 +526,10 @@ public class ProductsController(AppDbContext db, ICurrentStore currentStore) : C
         return $"{prefix}-{max + 1:D4}";
     }
 
-    // ---------- create ----------
-
     [HttpPost]
     [Authorize(Roles = "Owner,Manager")]
     public async Task<ActionResult<ProductDetailDto>> Create([FromBody] ProductCreateRequest req, CancellationToken ct)
     {
-        // No SKU in the request: it is generated below from the category
         var f = ToFields(req.Name, null, req.Barcode, req.CategoryId, req.SupplierId, req.CostPrice,
             req.SellingPrice, req.ReorderLevel, req.ImageUrl, req.Description, req.AvailableInPos);
 
@@ -549,8 +540,6 @@ public class ProductsController(AppDbContext db, ICurrentStore currentStore) : C
         var dups = await FindDuplicates(f, 0, ct);
         if (dups.Count > 0) return DuplicateResponse(dups);
 
-        // Opening stock per store. A manager's product is for their own store and waits for approval.
-        // The owner picks the stores and a quantity for each one.
         var stockPlan = new List<(int StoreId, int Quantity)>();
         if (IsOwner)
         {
@@ -589,7 +578,7 @@ public class ProductsController(AppDbContext db, ICurrentStore currentStore) : C
         var needsApproval = !IsOwner;
 
         await using var tx = await db.Database.BeginTransactionAsync(ct);
-        // Adding products is rare, so one lock around the whole thing keeps two people from getting the same SKU
+        // One lock around product creation keeps two people from getting the same SKU
         await db.Database.ExecuteSqlInterpolatedAsync($"SELECT pg_advisory_xact_lock(4, 0)", ct);
 
         var sku = await NextSku(await EnsureSkuPrefix(category, ct), ct);
@@ -618,7 +607,6 @@ public class ProductsController(AppDbContext db, ICurrentStore currentStore) : C
         };
         db.Products.Add(product);
 
-        // Owner adds are live straight away: each selected store gets the product set up with its own quantity
         if (!needsApproval)
         {
             foreach (var (storeId, quantity) in stockPlan)
@@ -675,8 +663,6 @@ public class ProductsController(AppDbContext db, ICurrentStore currentStore) : C
         return CreatedAtAction(nameof(Get), new { id = product.Id }, detail);
     }
 
-    // ---------- update ----------
-
     [HttpPut("{id:int}")]
     [Authorize(Roles = "Owner,Manager")]
     public async Task<ActionResult<ProductDetailDto>> Update(int id, [FromBody] ProductUpdateRequest req, CancellationToken ct)
@@ -684,7 +670,6 @@ public class ProductsController(AppDbContext db, ICurrentStore currentStore) : C
         var product = await VisibleProducts(track: true).FirstOrDefaultAsync(p => p.Id == id, ct);
         if (product is null) return NotFound();
 
-        // The SKU is generated when the product is created and never changes
         var f = ToFields(req.Name, product.Sku, req.Barcode, req.CategoryId, req.SupplierId, req.CostPrice,
             req.SellingPrice, req.ReorderLevel, req.ImageUrl, req.Description, req.AvailableInPos);
 
@@ -726,7 +711,6 @@ public class ProductsController(AppDbContext db, ICurrentStore currentStore) : C
         if (newOpening is int no && no != product.PendingOpeningStock)
             Track("opening stock", product.PendingOpeningStock.ToString(CultureInfo.InvariantCulture), no.ToString(CultureInfo.InvariantCulture));
 
-        // A manager fixing a rejected product sends it back to the owner
         var resubmit = product.Approval == ApprovalStatus.Rejected && !IsOwner;
 
         if (changes.Count == 0 && !resubmit)
@@ -777,10 +761,6 @@ public class ProductsController(AppDbContext db, ICurrentStore currentStore) : C
         return detail is null ? NotFound() : detail;
     }
 
-    // ---------- deactivate / reactivate ----------
-    // Both are catalogue-wide: an inactive product disappears from the POS in every store.
-    // Stock and sales history stay untouched.
-
     [HttpPost("{id:int}/deactivate")]
     [Authorize(Roles = "Owner,Manager")]
     public Task<ActionResult<ProductDetailDto>> Deactivate(int id, CancellationToken ct) => SetActive(id, false, ct);
@@ -816,8 +796,6 @@ public class ProductsController(AppDbContext db, ICurrentStore currentStore) : C
         var detail = await BuildDetail(id, ct);
         return detail is null ? NotFound() : detail;
     }
-
-    // ---------- owner approval ----------
 
     [HttpPost("{id:int}/approve")]
     [Authorize(Roles = "Owner")]

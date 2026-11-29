@@ -19,9 +19,9 @@ public record ProductListItemDto(
     int Stock,
     int ReorderLevel,
     string? ImageUrl,
-    string Status,                  // Active | Inactive | Pending | Rejected
+    string Status,
     bool AvailableInPos,
-    string? RequestedByStoreName,   // only set while a manager's product is pending/rejected
+    string? RequestedByStoreName,
     int PendingOpeningStock);
 
 public record ProductsPageDto(
@@ -39,6 +39,8 @@ public record ProductMovementDto(
     int QuantityChange,
     string StoreCode,
     DateTime CreatedAt);
+
+public record ProductStoreStockDto(int StoreId, string StoreName, string StoreCode, int Quantity);
 
 public record ProductSaleDto(
     int SaleId,
@@ -70,7 +72,8 @@ public record ProductDetailDto(
     decimal InventoryValue,
     string? RejectionReason,
     List<ProductMovementDto> RecentMovements,
-    List<ProductSaleDto> RecentSales);
+    List<ProductSaleDto> RecentSales,
+    List<ProductStoreStockDto> StockByStore);
 
 public record ProductCreateRequest(
     string Name,
@@ -83,8 +86,8 @@ public record ProductCreateRequest(
     string? ImageUrl,
     string? Description,
     bool AvailableInPos,
-    int OpeningStock,                       
-    List<StoreStockRequest>? StoreStocks); 
+    int OpeningStock,
+    List<StoreStockRequest>? StoreStocks);
 
 public record StoreStockRequest(int StoreId, int Quantity);
 
@@ -99,7 +102,7 @@ public record ProductUpdateRequest(
     string? ImageUrl,
     string? Description,
     bool AvailableInPos,
-    int? PendingOpeningStock);      // only used while the product is pending or rejected
+    int? PendingOpeningStock);
 
 public record RejectProductRequest(string Reason);
 
