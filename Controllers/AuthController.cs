@@ -1,4 +1,6 @@
 ﻿using Google.Apis.Auth;
+using System.Security.Cryptography;
+using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -13,9 +15,18 @@ namespace backend_stockpilot.Controllers;
 
 [ApiController]
 [Route("api/auth")]
-public class AuthController(AppDbContext db, ITokenService tokens, IOptions<GoogleOptions> google) : ControllerBase
+public class AuthController(
+    AppDbContext db, ITokenService tokens, IOptions<GoogleOptions> google,
+    IEmailService email, ILogger<AuthController> logger) : ControllerBase
 {
     private static readonly string DummyHash = BCrypt.Net.BCrypt.HashPassword("not-a-real-password");
+
+    private const int OtpMinutes = 10;
+    private const int MaxOtpAttempts = 5;
+    private const int ResendCooldownSeconds = 60;
+
+    private static string Sha256(string value) =>
+        Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(value)));
 
     [HttpPost("login")]
     [AllowAnonymous]
@@ -30,6 +41,111 @@ public class AuthController(AppDbContext db, ITokenService tokens, IOptions<Goog
             return Unauthorized(new { message = "Invalid email or password." });
 
         return Ok(BuildResponse(user));
+    }
+
+    [HttpPost("forgot-password")]
+    [AllowAnonymous]
+    public async Task<IActionResult> ForgotPassword(ForgotPasswordRequest request, CancellationToken ct)
+    {
+        // Same response whether or not the account exists, so this can't be used to probe emails
+        var ok = Ok(new { message = "If an account exists for that email, a code has been sent." });
+
+        var addr = request.Email.Trim().ToLowerInvariant();
+        var user = await db.Users.FirstOrDefaultAsync(u => u.Email == addr, ct);
+        if (user is null || !user.IsActive) return ok;
+
+        var now = DateTime.UtcNow;
+
+        var recent = await db.PasswordResets
+            .Where(r => r.UserId == user.Id && r.ConsumedAt == null)
+            .OrderByDescending(r => r.CreatedAt)
+            .FirstOrDefaultAsync(ct);
+        if (recent is not null && (now - recent.CreatedAt).TotalSeconds < ResendCooldownSeconds) return ok;
+
+        // Only the newest code is valid
+        await db.PasswordResets
+            .Where(r => r.UserId == user.Id && r.ConsumedAt == null)
+            .ExecuteUpdateAsync(s => s.SetProperty(r => r.ConsumedAt, now), ct);
+
+        var otp = RandomNumberGenerator.GetInt32(0, 1_000_000).ToString("D6");
+        db.PasswordResets.Add(new PasswordReset
+        {
+            UserId = user.Id,
+            OtpHash = BCrypt.Net.BCrypt.HashPassword(otp),
+            ExpiresAt = now.AddMinutes(OtpMinutes),
+            CreatedAt = now,
+        });
+        await db.SaveChangesAsync(ct);
+
+        try
+        {
+            await email.SendPasswordResetOtpAsync(user.Email, otp, ct);
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "Failed to send password reset code to {Email}", user.Email);
+        }
+
+        return ok;
+    }
+
+    [HttpPost("verify-reset-otp")]
+    [AllowAnonymous]
+    public async Task<ActionResult<VerifyResetOtpResponse>> VerifyResetOtp(VerifyResetOtpRequest request, CancellationToken ct)
+    {
+        var invalid = BadRequest(new { message = "Invalid or expired code." });
+
+        var addr = request.Email.Trim().ToLowerInvariant();
+        var user = await db.Users.FirstOrDefaultAsync(u => u.Email == addr, ct);
+        if (user is null || !user.IsActive) return invalid;
+
+        var now = DateTime.UtcNow;
+        var reset = await db.PasswordResets
+            .Where(r => r.UserId == user.Id && r.ConsumedAt == null && r.ResetTokenHash == null && r.ExpiresAt > now)
+            .OrderByDescending(r => r.CreatedAt)
+            .FirstOrDefaultAsync(ct);
+        if (reset is null || reset.Attempts >= MaxOtpAttempts) return invalid;
+
+        reset.Attempts++;
+
+        if (!BCrypt.Net.BCrypt.Verify(request.Otp, reset.OtpHash))
+        {
+            await db.SaveChangesAsync(ct);
+            return invalid;
+        }
+
+        var rawToken = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32))
+            .Replace('+', '-').Replace('/', '_').TrimEnd('=');
+        reset.ResetTokenHash = Sha256(rawToken);
+        reset.ResetTokenExpiresAt = now.AddMinutes(10);
+        await db.SaveChangesAsync(ct);
+
+        return Ok(new VerifyResetOtpResponse(rawToken));
+    }
+
+    [HttpPost("reset-password")]
+    [AllowAnonymous]
+    public async Task<IActionResult> ResetPassword(ResetPasswordRequest request, CancellationToken ct)
+    {
+        var pw = request.NewPassword;
+        if (pw.Length < 8 || !Regex.IsMatch(pw, "[A-Za-z]") || !Regex.IsMatch(pw, @"\d"))
+            return BadRequest(new { message = "Your password doesn't meet the requirements." });
+
+        var hash = Sha256(request.ResetToken);
+        var now = DateTime.UtcNow;
+
+        var reset = await db.PasswordResets
+            .Include(r => r.User)
+            .FirstOrDefaultAsync(r => r.ResetTokenHash == hash && r.ConsumedAt == null && r.ResetTokenExpiresAt > now, ct);
+
+        if (reset is null || !reset.User.IsActive)
+            return BadRequest(new { message = "This reset link has expired. Please start again." });
+
+        reset.User.PasswordHash = BCrypt.Net.BCrypt.HashPassword(pw);
+        reset.ConsumedAt = now;
+        await db.SaveChangesAsync(ct);
+
+        return NoContent();
     }
 
     [HttpPost("google")]
