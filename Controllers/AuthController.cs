@@ -32,8 +32,8 @@ public class AuthController(
     [AllowAnonymous]
     public async Task<ActionResult<LoginResponse>> Login(LoginRequest request)
     {
-        var email = request.Email.Trim().ToLowerInvariant();
-        var user = await db.Users.FirstOrDefaultAsync(u => u.Email == email);
+        var addr = request.Email.Trim().ToLowerInvariant();
+        var user = await db.Users.FirstOrDefaultAsync(u => u.Email == addr);
 
         var passwordOk = BCrypt.Net.BCrypt.Verify(request.Password, user?.PasswordHash ?? DummyHash);
 
@@ -56,16 +56,15 @@ public class AuthController(
 
         var now = DateTime.UtcNow;
 
-        var recent = await db.PasswordResets
+        var open = await db.PasswordResets
             .Where(r => r.UserId == user.Id && r.ConsumedAt == null)
-            .OrderByDescending(r => r.CreatedAt)
-            .FirstOrDefaultAsync(ct);
-        if (recent is not null && (now - recent.CreatedAt).TotalSeconds < ResendCooldownSeconds) return ok;
+            .ToListAsync(ct);
+
+        var latest = open.MaxBy(r => r.CreatedAt);
+        if (latest is not null && (now - latest.CreatedAt).TotalSeconds < ResendCooldownSeconds) return ok;
 
         // Only the newest code is valid
-        await db.PasswordResets
-            .Where(r => r.UserId == user.Id && r.ConsumedAt == null)
-            .ExecuteUpdateAsync(s => s.SetProperty(r => r.ConsumedAt, now), ct);
+        foreach (var r in open) r.ConsumedAt = now;
 
         var otp = RandomNumberGenerator.GetInt32(0, 1_000_000).ToString("D6");
         db.PasswordResets.Add(new PasswordReset
@@ -171,8 +170,8 @@ public class AuthController(
         if (!payload.EmailVerified)
             return Unauthorized(new { message = "Your Google email address isn't verified." });
 
-        var email = payload.Email.Trim().ToLowerInvariant();
-        var user = await db.Users.FirstOrDefaultAsync(u => u.Email == email);
+        var addr = payload.Email.Trim().ToLowerInvariant();
+        var user = await db.Users.FirstOrDefaultAsync(u => u.Email == addr);
 
         if (user is null || !user.IsActive)
             return StatusCode(403, new
