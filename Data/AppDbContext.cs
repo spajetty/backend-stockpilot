@@ -8,6 +8,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options, ICurrentStore?
     : DbContext(options)
 {
     public DbSet<User> Users => Set<User>();
+    public DbSet<PasswordReset> PasswordResets => Set<PasswordReset>();
     public DbSet<Store> Stores => Set<Store>();
     public DbSet<Category> Categories => Set<Category>();
     public DbSet<Supplier> Suppliers => Set<Supplier>();

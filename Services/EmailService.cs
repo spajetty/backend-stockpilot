@@ -60,4 +60,38 @@ public class EmailService(
         await client.SendAsync(message, ct);
         await client.DisconnectAsync(true, ct);
     }
+
+    public async Task SendPasswordResetOtpAsync(string toEmail, string otp, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(_o.Host))
+        {
+            if (!env.IsDevelopment())
+                throw new InvalidOperationException("Email is not configured (Email:Host is empty).");
+
+            logger.LogWarning("DEV ONLY - no SMTP configured. Password reset code for {Email} is {Otp}", toEmail, otp);
+            return;
+        }
+
+        var text =
+            $"Hi,\n\nYour StockPilot password reset code is {otp}.\n\n" +
+            "It expires in 10 minutes. If you didn't request this, you can ignore this email; your password won't change.";
+
+        var html =
+            "<p>Hi,</p>" +
+            $"<p>Your StockPilot password reset code is</p><p style=\"font-size:28px;letter-spacing:6px;font-family:monospace\"><strong>{WebUtility.HtmlEncode(otp)}</strong></p>" +
+            "<p>It expires in 10 minutes.</p>" +
+            "<p style=\"color:#64748b\">If you didn't request this, you can ignore this email; your password won't change.</p>";
+
+        var message = new MimeMessage();
+        message.From.Add(new MailboxAddress(_o.FromName, _o.FromAddress));
+        message.To.Add(MailboxAddress.Parse(toEmail));
+        message.Subject = "Your StockPilot password reset code";
+        message.Body = new BodyBuilder { TextBody = text, HtmlBody = html }.ToMessageBody();
+
+        using var client = new SmtpClient();
+        await client.ConnectAsync(_o.Host, _o.Port, SecureSocketOptions.Auto, ct);
+        await client.AuthenticateAsync(_o.Username, _o.Password, ct);
+        await client.SendAsync(message, ct);
+        await client.DisconnectAsync(true, ct);
+    }
 }

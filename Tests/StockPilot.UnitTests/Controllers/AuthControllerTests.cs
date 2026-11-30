@@ -1,5 +1,4 @@
 ﻿
-using System.Security.Claims;
 using backend_stockpilot.Controllers;
 using backend_stockpilot.Data;
 using backend_stockpilot.Dtos.Auth;
@@ -9,18 +8,20 @@ using backend_stockpilot.Services.Interfaces;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Moq;
+using System.Security.Claims;
 
 namespace StockPilot.UnitTests.Controllers;
 
 public class AuthControllerTests
 {
     private static (
-        AppDbContext Db,
-        AuthController Controller,
-        Mock<ITokenService> Tokens
-    ) CreateController()
+    AppDbContext Db,
+    AuthController Controller,
+    Mock<ITokenService> Tokens
+) CreateController(Mock<IEmailService>? mailer = null)
     {
         var options = new DbContextOptionsBuilder<AppDbContext>()
             .UseInMemoryDatabase(Guid.NewGuid().ToString())
@@ -41,7 +42,9 @@ public class AuthControllerTests
         var controller = new AuthController(
             db,
             tokens.Object,
-            google
+            google,
+            (mailer ?? new Mock<IEmailService>()).Object,
+            NullLogger<AuthController>.Instance
         );
 
         return (db, controller, tokens);
