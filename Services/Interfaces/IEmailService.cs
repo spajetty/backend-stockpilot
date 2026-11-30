@@ -8,4 +8,6 @@ public interface IEmailService
         string temporaryPassword,
         string invitedBy,
         CancellationToken ct = default);
+
+    Task SendPasswordResetOtpAsync(string toEmail, string otp, CancellationToken ct = default);
 }
