@@ -28,6 +28,8 @@ public class AuthController(
     private static string Sha256(string value) =>
         Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(value)));
 
+    private const string DeactivatedMessage = "Your access to StockPilot has been disabled by the owner. Contact the owner to restore it.";
+
     [HttpPost("login")]
     [AllowAnonymous]
     public async Task<ActionResult<LoginResponse>> Login(LoginRequest request)
@@ -37,8 +39,11 @@ public class AuthController(
 
         var passwordOk = BCrypt.Net.BCrypt.Verify(request.Password, user?.PasswordHash ?? DummyHash);
 
-        if (user is null || !passwordOk || !user.IsActive)
+        if (user is null || !passwordOk)
             return Unauthorized(new { message = "Invalid email or password." });
+
+        if (!user.IsActive)
+            return StatusCode(403, new { message = DeactivatedMessage });
 
         return Ok(BuildResponse(user));
     }
@@ -173,11 +178,14 @@ public class AuthController(
         var addr = payload.Email.Trim().ToLowerInvariant();
         var user = await db.Users.FirstOrDefaultAsync(u => u.Email == addr);
 
-        if (user is null || !user.IsActive)
+        if (user is null)
             return StatusCode(403, new
             {
                 message = "This Google account isn't registered in StockPilot. Ask the owner to add your email address."
             });
+
+        if (!user.IsActive)
+            return StatusCode(403, new { message = DeactivatedMessage });
 
         if (user.GoogleSubject is null)
         {
