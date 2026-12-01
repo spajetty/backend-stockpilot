@@ -76,4 +76,22 @@ public class UsersController(
 
         return StatusCode(StatusCodes.Status201Created, UserSummaryDto.From(user));
     }
+
+    [HttpPatch("{id:int}/active")]
+    public async Task<ActionResult<UserSummaryDto>> SetActive(int id, SetActiveRequest request, CancellationToken ct)
+    {
+        if (id == currentStore.UserId)
+            return BadRequest(new { message = "You can't change your own access." });
+
+        var user = await db.Users.Include(u => u.Store).FirstOrDefaultAsync(u => u.Id == id, ct);
+        if (user is null)
+            return NotFound(new { message = "Account not found." });
+
+        if (user.Role == UserRole.Owner)
+            return BadRequest(new { message = "Owner accounts can't be deactivated." });
+
+        user.IsActive = request.IsActive;
+        await db.SaveChangesAsync(ct);
+        return UserSummaryDto.From(user);
+    }
 }
