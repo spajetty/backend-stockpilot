@@ -103,29 +103,32 @@ public class AuthIntegrationTests
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
     }
 
-    [Fact]
-    public async Task Login_WithInactiveUser_ReturnsUnauthorized()
+    private async Task<string> SeedInactiveUserAsync()
     {
-        // Arrange
         var email = $"inactive-{Guid.NewGuid():N}@stockpilot.ph";
 
-        using (var scope = _factory.Services.CreateScope())
+        using var scope = _factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+
+        db.Users.Add(new User
         {
-            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            Email = email,
+            PasswordHash = BCrypt.Net.BCrypt.HashPassword("demo1234"),
+            FirstName = "Inactive",
+            Surname = "Tester",
+            Role = UserRole.Cashier,
+            IsActive = false
+        });
+        await db.SaveChangesAsync();
 
-            var user = new User
-            {
-                Email = email,
-                PasswordHash = BCrypt.Net.BCrypt.HashPassword("demo1234"),
-                FirstName = "Inactive",
-                Surname = "Tester",
-                Role = UserRole.Cashier,
-                IsActive = false
-            };
+        return email;
+    }
 
-            db.Users.Add(user);
-            await db.SaveChangesAsync();
-        }
+    [Fact]
+    public async Task Login_WithInactiveUser_ReturnsForbidden()
+    {
+        // Arrange
+        var email = await SeedInactiveUserAsync();
 
         var request = new LoginRequest
         {
@@ -134,11 +137,35 @@ public class AuthIntegrationTests
         };
 
         // Act
-        var response = await _client.PostAsJsonAsync(
-            "/api/auth/login", request);
+        var response = await _client.PostAsJsonAsync("/api/auth/login", request);
+
+        // Assert
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+
+        var body = await response.Content.ReadAsStringAsync();
+        Assert.Contains("disabled by the owner", body);
+    }
+
+    [Fact]
+    public async Task Login_WithInactiveUserAndWrongPassword_ReturnsUnauthorized()
+    {
+        // Arrange
+        var email = await SeedInactiveUserAsync();
+
+        var request = new LoginRequest
+        {
+            Email = email,
+            Password = "not-the-password"
+        };
+
+        // Act
+        var response = await _client.PostAsJsonAsync("/api/auth/login", request);
 
         // Assert
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+
+        var body = await response.Content.ReadAsStringAsync();
+        Assert.DoesNotContain("disabled", body);
     }
 
     [Fact]
