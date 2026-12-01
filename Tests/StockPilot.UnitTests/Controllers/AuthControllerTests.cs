@@ -164,7 +164,7 @@ public class AuthControllerTests
     }
 
     [Fact]
-    public async Task Login_WithInactiveAccount_ReturnsUnauthorized()
+    public async Task Login_WithInactiveAccount_ReturnsForbidden()
     {
         var (db, controller, _) = CreateController();
 
@@ -177,6 +177,30 @@ public class AuthControllerTests
             {
                 Email = "owner@stockpilot.com",
                 Password = "Password123!"
+            };
+
+            var result = await controller.Login(request);
+
+            var response = Assert.IsType<ObjectResult>(result.Result);
+            Assert.Equal(StatusCodes.Status403Forbidden, response.StatusCode);
+            Assert.Contains("disabled by the owner", response.Value!.ToString());
+        }
+    }
+
+    [Fact]
+    public async Task Login_WithInactiveAccountAndWrongPassword_ReturnsUnauthorized()
+    {
+        var (db, controller, _) = CreateController();
+
+        using (db)
+        {
+            db.Users.Add(CreateUser(isActive: false));
+            await db.SaveChangesAsync();
+
+            var request = new LoginRequest
+            {
+                Email = "owner@stockpilot.com",
+                Password = "WrongPassword!"
             };
 
             var result = await controller.Login(request);
