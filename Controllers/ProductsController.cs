@@ -66,14 +66,14 @@ public class ProductsController(AppDbContext db, ICurrentStore currentStore) : C
             p.CostPrice, p.SellingPrice, p.ReorderLevel, p.ImageUrl, p.IsActive, p.AvailableInPos,
             p.Approval, p.RequestedByStoreId, p.PendingOpeningStock));
 
-    private static string StatusOf(ApprovalStatus approval, bool isActive) => approval switch
+    internal static string StatusOf(ApprovalStatus approval, bool isActive) => approval switch
     {
         ApprovalStatus.Pending => "Pending",
         ApprovalStatus.Rejected => "Rejected",
         _ => isActive ? "Active" : "Inactive",
     };
 
-    private static decimal MarginOf(decimal cost, decimal price) =>
+    internal static decimal MarginOf(decimal cost, decimal price) =>
         price > 0 ? Math.Round((price - cost) / price * 100m, 1, MidpointRounding.AwayFromZero) : 0m;
 
     private (IQueryable<Product>? Query, string? Error) ApplyFilters(
@@ -297,7 +297,7 @@ public class ProductsController(AppDbContext db, ICurrentStore currentStore) : C
     }
 
     // Quotes cells, and stops spreadsheet formulas from running ("=...", "+...", "@...")
-    private static string Csv(string? value)
+    internal static string Csv(string? value)
     {
         if (string.IsNullOrEmpty(value)) return "";
         var s = value;
@@ -305,26 +305,26 @@ public class ProductsController(AppDbContext db, ICurrentStore currentStore) : C
         return s.IndexOfAny([',', '"', '\n', '\r']) >= 0 ? "\"" + s.Replace("\"", "\"\"") + "\"" : s;
     }
 
-    private sealed record Fields(
+    internal sealed record Fields(
         string Name, string Sku, string? Barcode, int? CategoryId, int? SupplierId,
         decimal Cost, decimal Price, int Reorder, string? ImageUrl, string? Description, bool AvailableInPos);
 
-    private static string? Blank(string? s)
+    internal static string? Blank(string? s)
     {
         var t = s?.Trim();
         return string.IsNullOrEmpty(t) ? null : t;
     }
 
-    private static decimal Round(decimal v) => Math.Round(v, 2, MidpointRounding.AwayFromZero);
+    internal static decimal Round(decimal v) => Math.Round(v, 2, MidpointRounding.AwayFromZero);
 
-    private static Fields ToFields(
+    internal static Fields ToFields(
         string? name, string? sku, string? barcode, int? categoryId, int? supplierId,
         decimal cost, decimal price, int reorder, string? imageUrl, string? description, bool availableInPos) =>
         new(Regex.Replace(name?.Trim() ?? "", @"\s+", " "), (sku?.Trim() ?? "").ToUpperInvariant(), Blank(barcode), categoryId is > 0 ? categoryId : null,
             supplierId is > 0 ? supplierId : null, Round(cost), Round(price), reorder,
             Blank(imageUrl), Blank(description), availableInPos);
 
-    private static string? Validate(Fields f, string? currentBarcode = null)
+    internal static string? Validate(Fields f, string? currentBarcode = null)
     {
         if (f.Name.Length == 0) return "Product name is required.";
         if (f.Name.Length > 200) return "Product name is too long (200 characters max).";
@@ -433,9 +433,9 @@ public class ProductsController(AppDbContext db, ICurrentStore currentStore) : C
 
     private const string RaceMessage = "Another product was just saved with the same barcode. Check it and try again.";
 
-    private static string Truncate(string s, int max) => s.Length <= max ? s : s[..(max - 1)] + "…";
+    internal static string Truncate(string s, int max) => s.Length <= max ? s : s[..(max - 1)] + "…";
 
-    private static string Money(decimal v) => "₱" + v.ToString("N2", CultureInfo.InvariantCulture);
+    internal static string Money(decimal v) => "₱" + v.ToString("N2", CultureInfo.InvariantCulture);
 
     private AuditLog Audit(string action, string sku, string summary, int? storeId, string? before = null, string? after = null) => new()
     {
@@ -466,7 +466,7 @@ public class ProductsController(AppDbContext db, ICurrentStore currentStore) : C
         ["Personal Care"] = "PCR",
     };
 
-    private static IEnumerable<string> PrefixCandidates(string categoryName)
+    internal static IEnumerable<string> PrefixCandidates(string categoryName)
     {
         if (DefaultSkuPrefixes.TryGetValue(categoryName.Trim(), out var mapped)) yield return mapped;
 
