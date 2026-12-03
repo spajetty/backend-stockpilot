@@ -43,14 +43,14 @@ internal sealed class TestSupport(CustomWebApplicationFactory factory)
     public static string Uid(int length = 8) =>
         Guid.NewGuid().ToString("N")[..length].ToUpperInvariant();
 
-    public async Task<Store> CreateStoreAsync()
+    public async Task<Store> CreateStoreAsync(bool isActive = true)
     {
         await using var db = NewDb();
         var store = new Store
         {
             Code = "T" + Uid(6),
             Name = "Test Store " + Uid(6),
-            IsActive = true,
+            IsActive = isActive,
             CreatedAt = DateTime.UtcNow,
             UpdatedAt = DateTime.UtcNow,
         };
@@ -80,10 +80,25 @@ internal sealed class TestSupport(CustomWebApplicationFactory factory)
         return new Actor(user.Id, user.Email, $"{role} {uid}", role, storeId);
     }
 
-    public async Task<Category> CreateCategoryAsync(string? name = null)
+    public async Task<Supplier> CreateSupplierAsync(string? name = null, bool isActive = true)
     {
         await using var db = NewDb();
-        var category = new Category { Name = name ?? "Category " + Uid(), CreatedAt = DateTime.UtcNow };
+        var supplier = new Supplier
+        {
+            Name = name ?? "Supplier " + Uid(),
+            IsActive = isActive,
+            CreatedAt = DateTime.UtcNow,
+            UpdatedAt = DateTime.UtcNow,
+        };
+        db.Suppliers.Add(supplier);
+        await db.SaveChangesAsync();
+        return supplier;
+    }
+
+    public async Task<Category> CreateCategoryAsync(string? name = null, string? skuPrefix = null)
+    {
+        await using var db = NewDb();
+        var category = new Category { Name = name ?? "Category " + Uid(), SkuPrefix = skuPrefix, CreatedAt = DateTime.UtcNow };
         db.Categories.Add(category);
         await db.SaveChangesAsync();
         return category;
@@ -98,14 +113,27 @@ internal sealed class TestSupport(CustomWebApplicationFactory factory)
         ApprovalStatus approval = ApprovalStatus.NotRequired,
         int? requestedByStoreId = null,
         Category? category = null,
-        string? barcode = null)
+        string? barcode = null,
+        string? sku = null,
+        string? description = null,
+        string? rejectionReason = null,
+        int pendingOpeningStock = 0,
+        int? supplierId = null,
+        bool availableInPos = true,
+        string? imageUrl = null)
     {
         await using var db = NewDb();
         var product = new Product
         {
             Name = name ?? "Test Product " + Uid(),
-            Sku = "SKU-" + Uid(),
+            Sku = sku ?? "SKU-" + Uid(),
             Barcode = barcode,
+            Description = description,
+            ImageUrl = imageUrl,
+            SupplierId = supplierId,
+            AvailableInPos = availableInPos,
+            PendingOpeningStock = pendingOpeningStock,
+            RejectionReason = rejectionReason,
             CategoryId = category?.Id,
             SellingPrice = price,
             CostPrice = cost,
