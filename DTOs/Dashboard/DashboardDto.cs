@@ -18,6 +18,7 @@ public record TopProductDto(int? ProductId, string Name, string? Sku, int UnitsS
 public record DashboardDto(
     DashboardSummaryDto Summary,
     List<TrendPointDto> Trend,
+    string TrendBucket,
     List<CategoryRevenueDto> Categories,
     List<RecentSaleDto> RecentSales,
     List<TopProductDto> TopProducts);
