@@ -46,10 +46,10 @@ public class InventoryController(
 
     private sealed record StockLine(CatalogRow Product, int OnHand, int Reorder, string Status);
 
-    private static string StockStatus(int onHand, int reorder) =>
+    internal static string StockStatus(int onHand, int reorder) =>
         onHand <= 0 ? "OutOfStock" : onHand <= reorder ? "Low" : "InStock";
 
-    private static int StatusRank(string status) => status switch
+    internal static int StatusRank(string status) => status switch
     {
         "OutOfStock" => 0,
         "Low" => 1,
@@ -209,7 +209,7 @@ public class InventoryController(
         }).ToList();
     }
 
-    private static string Label(MovementType type) => type switch
+    internal static string Label(MovementType type) => type switch
     {
         MovementType.Receive => "Stock received",
         MovementType.Return => "Returned to inventory",
